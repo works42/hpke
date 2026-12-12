@@ -1,0 +1,47 @@
+{
+  "image": "emscripten/emsdk:4.0.10@sha256:90b757eb11fa9a0e3ce4d2d9f76d932a56018e4accc37b5a28b2783751e60eb7",
+  "build": [
+    "tools/build-inputs.json",
+    "dependencies.sha256",
+    "tools/build.py",
+    "tools/upstream.py"
+  ],
+  "bridge": [
+    "c/algorithms.c",
+    "c/algorithms.h",
+    "c/bridge.h",
+    "c/keys.c",
+    "c/contexts.c",
+    "c/entropy.c",
+    "c/kdf.c",
+    "c/kdf.h",
+    "c/aead.c",
+    "c/aead.h",
+    "c/context.h",
+    "c/schedule.c"
+  ],
+  "configure": [
+    "linux-generic32",
+    "--cross-compile-prefix=",
+    "no-shared",
+    "no-tests",
+    "no-apps",
+    "no-docs",
+    "no-asm",
+    "no-threads",
+    "no-engine",
+    "no-afalgeng",
+    "no-sock",
+    "no-dso",
+    "no-module",
+    "no-ui-console",
+    "no-autoload-config",
+    "--with-rand-seed=none"
+  ],
+  "cflags": [
+    "-O3",
+    "-flto",
+    "-DOPENSSL_AES_CONST_TIME",
+    "-DOPENSSL_PEDANTIC_ZEROIZATION"
+  ]
+}

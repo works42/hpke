@@ -1,0 +1,94 @@
+name: Security
+
+run-name: Security for ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [security]
+    types: [closed]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    if: &review >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/security') ||
+      (github.event.pull_request.merged == true &&
+       github.event.pull_request.head.ref == 'dev' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    name: Native ${{ matrix.check }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [checks, timing]
+    steps:
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y clang libclang-rt-dev
+      - run: python3 tools/build.py --download
+      - if: matrix.check == 'checks'
+        run: python3 -m test.native.run --extended
+      - if: matrix.check == 'timing'
+        run: python3 -m test.native.timing
+      - if: always() && matrix.check == 'timing'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: native-timing-${{ github.run_attempt }}
+          path: .local/timing-results/timing-native.json
+          include-hidden-files: true
+
+  package:
+    if: *review
+    name: Verify release package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - &node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci
+      - &browsers
+        run: npx playwright install --with-deps chromium firefox webkit
+      - run: npm test
+        env:
+          HPKE_TARBALL: ${{ runner.temp }}/hpke.tgz
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: hpke-package-${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          path: ${{ runner.temp }}/hpke.tgz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  browser:
+    name: Browser timing and WASM disassembly
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *node
+      - run: npm ci
+      - *browsers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hpke-package-${{ github.event.pull_request.merge_commit_sha || github.sha }}
+      - run: tar -xzf hpke.tgz --strip-components=1 package/dist
+      - run: python3 tools/build.py --disassemble
+      - run: HPKE_TIMING=1 npm run test:browser
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: browser-timing-and-wasm-${{ github.run_attempt }}
+          path: .local/timing-results/
+          include-hidden-files: true

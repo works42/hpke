@@ -1,0 +1,66 @@
+{
+  "name": "@works42/hpke",
+  "version": "0.1.0",
+  "description": "HPKE with RFC 9180, ML-KEM and SHAKE draft extensions for browsers, Web Workers and Node.js, using public OpenSSL WebAssembly APIs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/works42/hpke.git"
+  },
+  "homepage": "https://github.com/works42/hpke#readme",
+  "bugs": {
+    "url": "https://github.com/works42/hpke/issues"
+  },
+  "keywords": [
+    "hpke",
+    "rfc9180",
+    "ml-kem",
+    "post-quantum",
+    "wasm",
+    "openssl"
+  ],
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "node": "./dist/index.js",
+      "default": "./dist/browser.js"
+    },
+    "./slim": {
+      "types": "./dist/slim.d.ts",
+      "import": "./dist/slim.js",
+      "default": "./dist/slim.js"
+    },
+    "./hpke.wasm": "./dist/wasm/hpke.wasm"
+  },
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "python3 tools/build.py && npm run build:js",
+    "build:js": "rm -f dist/*.js dist/*.d.ts && tsc",
+    "check": "tsc --noEmit -p tsconfig.json && tsc -p test/tsconfig.json",
+    "test": "npm run test:core && node test/build/check-package.mjs && npm run test:browser",
+    "test:core": "npm run check && npm run build && npm run test:build && npm run test:node",
+    "test:build": "node --test test/build/*.test.mjs && python3 -m unittest discover -s test/build",
+    "test:node": "node --test test/*.test.mjs",
+    "test:browser": "node test/browser/run.mjs",
+    "prepack": "npm run build:js && npm run check && node test/build/check-build.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.64.1",
+    "typescript": "~7.0.2",
+    "vite": "^8.3.4"
+  },
+  "files": [
+    "dist",
+    "docs",
+    "examples",
+    "LICENSE.openssl"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}
