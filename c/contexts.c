@@ -282,10 +282,11 @@ static int crypt_message(HPKE_CTX *ctx, int sending, unsigned char *out, size_t 
         nonce[i] ^= (unsigned char)seq;
         seq >>= 8;
     }
-    int ok = hpke_aead(ctx->aead, sending, ctx->key, nonce, in, plainlen, aad, aadlen, out);
+    int result =
+        hpke_aead_result(ctx->aead, sending, ctx->key, nonce, in, plainlen, aad, aadlen, out);
     OPENSSL_cleanse(nonce, sizeof(nonce));
-    if (!ok) {
-        return -1;
+    if (result != HPKE_AEAD_OK) {
+        return result == HPKE_AEAD_REJECTED ? HPKE_AUTH_REJECTED : -1;
     }
     /* Authentication failure leaves this sequence available for a correct retry. */
     ctx->sequence++;
@@ -297,10 +298,16 @@ int c2_hpke_seal(HPKE_CTX *ctx, unsigned char *out, size_t cap, const unsigned c
 {
     return crypt_message(ctx, 1, out, cap, in, len, aad, aadlen);
 }
+int hpke_open_result(HPKE_CTX *ctx, unsigned char *out, size_t cap, const unsigned char *in,
+    size_t len, const unsigned char *aad, size_t aadlen)
+{
+    return crypt_message(ctx, 0, out, cap, in, len, aad, aadlen);
+}
 int c2_hpke_open(HPKE_CTX *ctx, unsigned char *out, size_t cap, const unsigned char *in, size_t len,
     const unsigned char *aad, size_t aadlen)
 {
-    return crypt_message(ctx, 0, out, cap, in, len, aad, aadlen);
+    int result = hpke_open_result(ctx, out, cap, in, len, aad, aadlen);
+    return result == HPKE_AUTH_REJECTED ? -1 : result;
 }
 int c2_hpke_sequence(HPKE_CTX *ctx, unsigned char *out)
 {

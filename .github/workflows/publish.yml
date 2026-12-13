@@ -1,98 +1,129 @@
-name: Verify main and publish to npm
+name: Publish release
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
   release:
     types: [published]
 
 permissions:
   actions: read
-  pull-requests: read
   contents: read
 
 jobs:
-  verify:
-    name: Check reviewed package
-    if: >-
-      github.ref == 'refs/heads/main' || github.base_ref == 'main' ||
-      (github.event_name == 'release' && !github.event.release.prerelease)
+  source:
+    if: "!github.event.release.prerelease"
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 5
     outputs:
-      run: ${{ steps.review.outputs.run }}
-      package: ${{ steps.review.outputs.package }}
+      run: ${{ steps.select.outputs.run }}
+      artifact: ${{ steps.select.outputs.artifact }}
     steps:
-      - id: review
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_SOURCE: ${{ github.event.pull_request.head.label }}
-          PR_SHA: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the release tag and main history
         shell: bash
         run: |
-          repo="repos/$GITHUB_REPOSITORY"
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            if [[ "$PR_SOURCE" != "$GITHUB_REPOSITORY_OWNER:security" ]]; then
-              echo "::error::Only security can be merged into main."
+          git rev-list --first-parent origin/main | grep -Fx "$GITHUB_SHA" ||
+            { echo "::error::Tag a commit on main."; exit 1; }
+          jq -e '.name == "@works42/hpke" and ("v" + .version) == env.GITHUB_REF_NAME' package.json
+      - name: Look for a matching Security build
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          # A merge commit can have a different SHA but the same tree as security.
+          for ref in HEAD HEAD^2; do
+            sha=$(git rev-parse --verify --quiet "$ref") || continue
+            [[ "$(git rev-parse "$ref^{tree}")" == "$(git rev-parse HEAD^{tree})" ]] || continue
+            review=$(gh api "$api/workflows/security.yml/runs?event=workflow_dispatch&branch=security&head_sha=$sha" |
+              jq -c '[.workflow_runs[] | select(.head_repository.full_name == env.GITHUB_REPOSITORY)] | max_by(.run_number)')
+            [[ "$review" != null ]] || continue
+            run=$(jq -er 'if .status == "completed" and .conclusion == "success" then .id
+              else error("Security has not passed for this revision") end' <<< "$review")
+            name="hpke-release-$sha"
+            artifact=$(gh api "$api/runs/$run/artifacts?name=$name" |
+              jq -r --arg name "$name" '.artifacts[] | select(.name == $name and .expired == false) | .id')
+            if [[ -n "$artifact" ]]; then
+              echo "run=$run" >> "$GITHUB_OUTPUT"
+              echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+              echo "Using Security run $run." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "No reusable Security bundle. Building and testing the tag." >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: source
+    if: needs.source.outputs.artifact == ''
+    uses: ./.github/workflows/ci.yml
+
+  verify:
+    needs: [source, build]
+    if: >-
+      !cancelled() && needs.source.result == 'success' &&
+      ((needs.build.result == 'success' && needs.build.outputs.artifact != '') ||
+       (needs.build.result == 'skipped' && needs.source.outputs.artifact != ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ needs.source.outputs.run || github.run_id }}
+      artifact: ${{ needs.source.outputs.artifact || needs.build.outputs.artifact }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.source.outputs.run || github.run_id }}
+          artifact-ids: ${{ needs.source.outputs.artifact || needs.build.outputs.artifact }}
+          merge-multiple: true
+      - name: Check versions and native checksums
+        shell: bash
+        run: |
+          tar -xOzf hpke.tgz package/package.json |
+            jq -e '.name == "@works42/hpke" and ("v" + .version) == env.GITHUB_REF_NAME'
+          test -s "hpke-${GITHUB_REF_NAME#v}.tar"
+          test -s elixir/mix.lock
+          sha256sum hpke-linux-amd64.tar.gz hpke-linux-arm64.tar.gz | cmp - SHA256SUMS
+
+  native:
+    needs: verify
+    if: "!cancelled() && needs.verify.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - &download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.verify.outputs.run }}
+          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          merge-multiple: true
+      - name: Attach native archives and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        shell: bash
+        run: |
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .assets)
+          for file in hpke-linux-amd64.tar.gz hpke-linux-arm64.tar.gz SHA256SUMS; do
+            existing=$(jq -r --arg file "$file" '.[] | select(.name == $file) | .digest' <<< "$assets")
+            if [[ -z "$existing" ]]; then
+              gh release upload "$RELEASE_TAG" "$file" --repo "$GITHUB_REPOSITORY"
+            elif [[ "$existing" != "sha256:$(sha256sum "$file" | cut -d' ' -f1)" ]]; then
+              echo "::error::Refusing to overwrite $file with different contents."
               exit 1
             fi
-            security_sha=$PR_SHA
-          else
-            # Follow the merged PR, even when a branch has advanced since the release.
-            security_sha=$(
-              gh api --paginate --slurp "$repo/pulls?state=closed&base=main&head=$GITHUB_REPOSITORY_OWNER:security&per_page=100" |
-                jq -er --arg merge "$GITHUB_SHA" '
-                  first(.[][] | select(.merged_at and .merge_commit_sha == $merge and
-                    .head.repo.full_name == env.GITHUB_REPOSITORY and
-                    .head.ref == "security" and .base.ref == "main") | .head.sha)
-                  // ""'
-            )
-          fi
-
-          # Without a promotion PR, require all three branches to share the tagged commit.
-          if [[ -z "$security_sha" ]]; then
-            for branch in dev security main; do
-              head=$(gh api "$repo/git/ref/heads/$branch" --jq .object.sha)
-              if [[ "$head" != "$GITHUB_SHA" ]]; then
-                echo "::error::Missing security → main PR and $branch differs from the release."
-                exit 1
-              fi
-            done
-          else
-            tree=$(gh api "$repo/git/commits/$GITHUB_SHA" --jq .tree.sha)
-            reviewed=$(gh api "$repo/git/commits/$security_sha" --jq .tree.sha)
-            if [[ "$reviewed" != "$tree" ]]; then
-              echo "::error::The release differs from the reviewed files. Start again from dev."
-              exit 1
-            fi
-          fi
-
-          # A closed PR run may report the source SHA. Its title carries the merge SHA.
-          candidate=${security_sha:-$GITHUB_SHA}
-          run=$(gh api --paginate --slurp "$repo/actions/workflows/security.yml/runs?per_page=100" |
-            jq -er --arg sha "$candidate" --arg merge "$security_sha" '
-              [.[] .workflow_runs[] | select(
-                .head_repository.full_name == env.GITHUB_REPOSITORY and
-                .display_title == ("Security for " + $sha) and (
-                  (.event == "workflow_dispatch" and .head_branch == "security" and .head_sha == $sha) or
-                  (.event == "pull_request" and $merge != "")
-                )
-              )] | max_by(.run_number) |
-              if .status == "completed" and .conclusion == "success" then .id
-              else error("Security must pass on security for " + $sha) end')
-          package="hpke-package-$candidate"
-          gh api "$repo/actions/runs/$run/artifacts?name=$package" |
-            jq -e --arg name "$package" 'any(.artifacts[]; .name == $name and .expired == false)' ||
-            { echo "::error::Package missing or expired. Run Security on security again."; exit 1; }
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "package=$package" >> "$GITHUB_OUTPUT"
+          done
 
   publish:
-    if: github.event_name == 'release' && !github.event.release.prerelease
-    needs: verify
+    needs: [verify, native]
+    if: &ready "!cancelled() && needs.verify.result == 'success' && needs.native.result == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -101,24 +132,7 @@ jobs:
       id-token: write
     concurrency: npm-publish
     steps:
-      - name: Require successful main verification
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ needs.verify.outputs.run }}
-          PACKAGE: ${{ needs.verify.outputs.package }}
-        shell: bash
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/publish.yml/runs?branch=main&head_sha=$GITHUB_SHA&per_page=100" |
-            jq -e '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] |
-              max_by(.run_number) | .status == "completed" and .conclusion == "success"' ||
-            { echo "::error::Run Verify main and publish to npm on main first."; exit 1; }
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$PACKAGE"
-      - name: Match package name and version to the release
-        env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          tar -xOzf hpke.tgz package/package.json |
-            jq -e '.name == "@works42/hpke" and ("v" + .version) == env.RELEASE_TAG'
+      - *download
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
@@ -128,3 +142,38 @@ jobs:
         run: npm publish ./hpke.tgz --ignore-scripts --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  hex:
+    needs: [verify, native]
+    if: *ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: hex
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    concurrency: hex-publish
+    steps:
+      - *download
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: '27'
+          elixir-version: '1.18'
+          install-hex: false
+      - run: mix local.hex 2.8.0 --force
+      - name: Restore the tested Mix project and check the package
+        working-directory: elixir
+        shell: bash
+        run: |
+          package="hpke-${GITHUB_REF_NAME#v}.tar"
+          tar -xOf "../$package" contents.tar.gz | tar -xzf -
+          mix deps.get --check-locked
+          mix hex.build
+          cmp "$package" "../$package"
+      - name: Publish Hex and HexDocs
+        working-directory: elixir
+        run: mix hex.publish --yes --wait
+        env:
+          # Remove the repository secret after configuring Hex Workload Identity.
+          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}

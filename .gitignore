@@ -5,3 +5,14 @@ test-results/
 playwright-report/
 __pycache__/
 *.pyc
+/build/
+/elixir/_build/
+/elixir/deps/
+/elixir/doc/
+/elixir/priv/
+/elixir/LICENSE
+/elixir/LICENSE.musl
+/elixir/LICENSE.openssl
+/elixir/*.tar
+/elixir/erl_crash.dump
+/elixir/tmp/

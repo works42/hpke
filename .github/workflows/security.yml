@@ -1,23 +1,16 @@
 name: Security
 
-run-name: Security for ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+run-name: Security for ${{ github.sha }}
 
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [security]
-    types: [closed]
 
 permissions:
   contents: read
 
 jobs:
   native:
-    if: &review >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/security') ||
-      (github.event.pull_request.merged == true &&
-       github.event.pull_request.head.ref == 'dev' &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+    if: &review github.ref == 'refs/heads/security'
     name: Native ${{ matrix.check }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -29,7 +22,7 @@ jobs:
       - &checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y clang libclang-rt-dev
       - run: python3 tools/build.py --download
@@ -64,7 +57,7 @@ jobs:
           HPKE_TARBALL: ${{ runner.temp }}/hpke.tgz
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: hpke-package-${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          name: hpke-package-${{ github.sha }}
           path: ${{ runner.temp }}/hpke.tgz
           if-no-files-found: error
           overwrite: true
@@ -82,7 +75,7 @@ jobs:
       - *browsers
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: hpke-package-${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          name: hpke-package-${{ github.sha }}
       - run: tar -xzf hpke.tgz --strip-components=1 package/dist
       - run: python3 tools/build.py --disassemble
       - run: HPKE_TIMING=1 npm run test:browser
@@ -92,3 +85,35 @@ jobs:
           name: browser-timing-and-wasm-${{ github.run_attempt }}
           path: .local/timing-results/
           include-hidden-files: true
+
+  linux:
+    needs: package
+    uses: ./.github/workflows/linux.yml
+    with:
+      retention: 30
+
+  promote:
+    name: Merge the checked revision into main
+    needs: [native, browser, linux]
+    if: *review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Require a clean merge with exactly the tested files
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git merge --no-edit --ff "$GITHUB_SHA"
+          git diff --exit-code --stat "$GITHUB_SHA" HEAD
+          if [[ "$(git ls-remote origin refs/heads/security | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "::error::Security moved during the checks. Run Security on its new tip."
+            exit 1
+          fi
+          git push origin HEAD:refs/heads/main

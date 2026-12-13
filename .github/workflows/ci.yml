@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [dev]
   workflow_dispatch:
+  workflow_call:
+    outputs:
+      artifact:
+        description: ID of the verified release bundle
+        value: ${{ jobs.linux.outputs.artifact }}
 
 permissions:
   contents: read
@@ -16,7 +21,7 @@ concurrency:
 
 jobs:
   verify:
-    if: github.ref == 'refs/heads/dev' || github.base_ref == 'dev'
+    if: github.ref == 'refs/heads/dev' || github.base_ref == 'dev' || github.event_name == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -39,8 +44,27 @@ jobs:
           key: inputs-${{ hashFiles('dependencies.sha256', 'test/support/security-inputs.json') }}
       - run: npm ci
       - run: npm run test:core
+      - name: Verify the npm package
+        if: matrix.node == '24'
+        run: node test/build/check-package.mjs
+        env:
+          HPKE_TARBALL: ${{ runner.temp }}/hpke.tgz
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: matrix.node == '24'
+        with:
+          name: hpke-package-${{ github.sha }}
+          path: ${{ runner.temp }}/hpke.tgz
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
       - name: Test Chromium
         if: matrix.node == '24'
         run: |
           npx playwright install --with-deps chromium
           npm run test:browser -- --project=chromium
+
+  linux:
+    needs: verify
+    uses: ./.github/workflows/linux.yml
+    with:
+      retention: ${{ github.event_name == 'release' && 30 || 1 }}
