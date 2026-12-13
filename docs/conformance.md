@@ -21,7 +21,9 @@ A total of **440** valid configurations are supported (312 HKDF + 128 SHAKE). Al
 | RFC §8: API and error handling | `src/types.ts`, `src/validation.ts` | Method signatures, parameter/tuple ordering, typed-array view validation, closed-state checks |
 | PQ draft §3 / §7.2: ML-KEM and single-stage SHAKE | `c/keys.c`, `c/kdf.c`, `c/contexts.c`, `c/schedule.c` | `test/fixtures/hpke-pq-05.json` (A.1-A.3, A.7, A.8); 120 PQ combinations self-test; 64-byte seed encoding, short/empty IKM derivation, and implicit rejection on mutated `enc`; Auth/AuthPSK rejection |
 | Entropy, memory, and lifecycle | `c/entropy.c`, `src/wasm.ts`, `c/*.c` | Entropy failure and malloc failure injection; staging zeroization and post-close memory residue scanning |
-| Adversarial inputs and memory boundaries | C bridge + OpenSSL | Wycheproof (2,834 DH + 449 AEAD); ASan/UBSan; libFuzzer (3 entry points) |
+| Adversarial inputs and memory boundaries | C bridge + OpenSSL | Wycheproof (2,834 DH + 449 AEAD); ASan/UBSan; libFuzzer (4 entry points including native IPC) |
+| Native IPC v1 | `c/hpke.c`, `native/` | Default-suite key interchange, bidirectional WASM round trips, error frames, size limits, process lifetime and build validation |
+| HPKE for Elixir | `elixir/lib/`, `test/elixir/` | IPC validation, serial calls, worker recovery, WASM interchange and Mix release |
 | Cross-environment delivery | ESM entrypoints, loader, WASM | Chromium / Firefox / WebKit main thread and Worker; `npm test` |
 
 ## Test Vectors and Build Consistency

@@ -7,7 +7,7 @@
 
 typedef struct hpke_ctx HPKE_CTX;
 
-/* Internal WASM bridge, not a stable standalone C ABI.
+/* Internal interface shared by WASM and native builds. No public C ABI.
  * Returned keys/contexts are owned by the caller and freed with OpenSSL.
  * Byte pointers must reference the stated lengths in accessible memory.
  * Optional info/AAD/labels may be NULL only when their length is zero.

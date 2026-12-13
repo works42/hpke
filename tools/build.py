@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """Build WASM from a fresh copy of the pinned OpenSSL source."""
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
-import subprocess
 import sys
 import tarfile
 import tempfile
-from upstream import verify_upstream
+from upstream import digest, download_openssl, run, verify_upstream
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD_INPUTS = json.loads((ROOT / 'tools/build-inputs.json').read_text())
@@ -30,38 +27,6 @@ EXPORTS = [
     # exact release binary; src/wasm.ts never imports or exposes these symbols.
     '_c2_hpke_set_ikme', '_c2_hpke_set_sequence',
 ]
-
-
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-def run(args, **kwargs):
-    subprocess.run(args, check=True, **kwargs)
-
-
-def download_openssl():
-    expected, archive_name = Path('dependencies.sha256').read_text().split()
-    match = re.fullmatch(r'\.local/downloads/openssl-(3\.5\.\d+)\.tar\.gz', archive_name)
-    if not match:
-        raise SystemExit('Unexpected OpenSSL archive path')
-    version = match[1]
-    archive = Path(archive_name)
-    archive.parent.mkdir(parents=True, exist_ok=True)
-    if not archive.exists():
-        part = archive.with_suffix('.part')
-        try:
-            run(['curl', '-fL', '--retry', '3',
-                 f'https://github.com/openssl/openssl/releases/download/openssl-{version}/openssl-{version}.tar.gz',
-                 '-o', str(part)])
-            if digest(part) != expected:
-                raise SystemExit('Downloaded OpenSSL archive checksum mismatch')
-            part.replace(archive)
-        finally:
-            part.unlink(missing_ok=True)
-    if digest(archive) != expected:
-        raise SystemExit('OpenSSL archive checksum mismatch; refusing to use the cache')
-    return archive, version
 
 
 def build():

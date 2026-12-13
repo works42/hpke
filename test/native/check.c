@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+#include <arpa/inet.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -6,6 +7,7 @@
 #include <openssl/err.h>
 #include "common.h"
 #include "kdf.h"
+#include "ipc.h"
 
 typedef union allocation Allocation;
 union allocation {
@@ -88,13 +90,16 @@ static void *audit_realloc(void *ptr, size_t size, const char *file, int line)
     return next;
 }
 
-static int candidate_mode, candidate_calls;
+static int candidate_mode, candidate_calls, fail_schedule;
 int __real_hpke_expand(int, const unsigned char *, size_t, const char *, const unsigned char *,
     size_t, const unsigned char *, size_t, unsigned char *, size_t);
 int __wrap_hpke_expand(int kdf, const unsigned char *suite, size_t suitelen, const char *label,
     const unsigned char *prk, size_t prklen, const unsigned char *info, size_t infolen,
     unsigned char *out, size_t len)
 {
+    if (fail_schedule) {
+        return 0;
+    }
     if (candidate_mode && strcmp(label, "candidate") == 0) {
         assert(infolen == 1 && info[0] == candidate_calls && candidate_calls < 256);
         candidate_calls++;
@@ -179,6 +184,64 @@ static void boundaries(void)
     EVP_PKEY_free(mlkem);
 }
 
+/* Fail the reply buffer, then the first backend allocation. Each failure
+ * must be followed by a successful retry using the same request. */
+static void check_ipc_request(unsigned char op, const HpkeBytes *fields, size_t count)
+{
+    unsigned char frame[2048] = {IPC_VERSION, op}, error[3];
+    size_t len = 2;
+    for (size_t i = 0; i < count; i++) {
+        uint32_t size = htonl(fields[i].len);
+        assert(len + 4 + fields[i].len <= sizeof(frame));
+        memcpy(frame + len, &size, 4);
+        memcpy(frame + len + 4, fields[i].data, fields[i].len);
+        len += 4 + fields[i].len;
+    }
+    HpkeBytes request = {frame, len};
+    HpkeOutput response;
+    for (size_t i = 1; i <= 2; i++) {
+        fail_at = attempts + i;
+        ipc_dispatch(request, &response, error);
+        fail_at = 0;
+        assert(error[0] == IPC_VERSION && error[1] == op && error[2] == IPC_OUT_OF_MEMORY);
+        assert(!response.data && !response.len);
+        ERR_clear_error();
+        ipc_dispatch(request, &response, error);
+        assert(error[2] == IPC_OK);
+        watched = response.data;
+        watched_len = response.len;
+        OPENSSL_clear_free(response.data, response.len);
+        assert(watched == NULL);
+    }
+    if (op == IPC_SEAL_BASE || op == IPC_OPEN_BASE) {
+        fail_schedule = 1;
+        ipc_dispatch(request, &response, error);
+        fail_schedule = 0;
+        assert(error[2] == IPC_INTERNAL_ERROR);
+        assert(!response.data && !response.len);
+    }
+    OPENSSL_cleanse(frame, len);
+}
+
+static void check_ipc_allocations(void)
+{
+    unsigned char sk[64], pk[1184], enc[1088], ct[17];
+    HpkeBytes private_key = {sk, sizeof(sk)}, public_key = {pk, sizeof(pk)};
+    HpkeBytes empty = {(const unsigned char *)"", 0}, pt = {(const unsigned char *)"x", 1};
+    assert(hpke_generate_key_pair((HpkeOutput){sk, sizeof(sk)}, (HpkeOutput){pk, sizeof(pk)}) ==
+        HPKE_OK);
+    assert(hpke_seal_base(public_key, empty, empty, pt, (HpkeOutput){enc, sizeof(enc)},
+               (HpkeOutput){ct, sizeof(ct)}) == HPKE_OK);
+    HpkeBytes seal[] = {public_key, empty, empty, pt};
+    HpkeBytes open[] = {{enc, sizeof(enc)}, private_key, empty, empty, {ct, sizeof(ct)}};
+    check_ipc_request(IPC_GENERATE_KEY_PAIR, NULL, 0);
+    check_ipc_request(IPC_PUBLIC_KEY, &private_key, 1);
+    check_ipc_request(IPC_DESERIALIZE_PUBLIC_KEY, &public_key, 1);
+    check_ipc_request(IPC_SEAL_BASE, seal, 4);
+    check_ipc_request(IPC_OPEN_BASE, open, 5);
+    OPENSSL_cleanse(sk, sizeof(sk));
+}
+
 int main(void)
 {
     assert(CRYPTO_set_mem_functions(audit_malloc, audit_realloc, audit_free));
@@ -214,10 +277,13 @@ int main(void)
             assert(exercise_hpke(data, sizeof(data)));
         }
     }
+    size_t core_failures = failures;
+    check_ipc_allocations();
+    assert(failures - core_failures == 10);
     OPENSSL_cleanup();
     assert(live == NULL);
     printf("ASan/UBSan: 440 configurations, context erasure, last derivation "
-           "candidate and %zu allocation failures passed\n",
-        failures);
+           "candidate and %zu core + %zu IPC allocation failures passed\n",
+        core_failures, failures - core_failures);
     return 0;
 }

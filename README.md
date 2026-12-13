@@ -6,6 +6,10 @@ An HPKE library for browsers, Web Workers, and Node.js 22+, backed by OpenSSL We
 npm install @works42/hpke
 ```
 
+The default suite is also available on Linux amd64 and arm64 through the
+[standalone executable](https://github.com/works42/hpke/tree/main/native) and
+[HPKE for Elixir](https://github.com/works42/hpke/tree/main/elixir).
+
 ## Quick Start
 
 Save the following code as an `.mjs` file and run it with Node.js.
