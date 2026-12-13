@@ -15,4 +15,8 @@ struct hpke_ctx {
 
 int hpke_key_schedule(HPKE_CTX *ctx, const unsigned char *secret, size_t secretlen,
     const unsigned char *info, size_t infolen);
+
+#define HPKE_AUTH_REJECTED (-3)
+int hpke_open_result(HPKE_CTX *ctx, unsigned char *out, size_t cap, const unsigned char *in,
+    size_t len, const unsigned char *aad, size_t aadlen);
 #endif
