@@ -97,8 +97,9 @@ Browsers require `WebAssembly`, `crypto.getRandomValues`, and `BigInt`. The bund
 ## API and Limits
 
 - [Method signatures](https://github.com/works42/hpke/blob/HEAD/src/types.ts) follow the parameter and return order of RFC 9180, such as `[sk, pk]` and `Seal(aad, pt)`.
-- `HpkeError.code` distinguishes invalid arguments (`InvalidInput`), loading failures (`LoadError`), and decryption failures (`OpenError`). Caller getter exceptions may propagate as-is.
-- When using `loaderUrl` to resolve a sibling WASM path in the same directory, pass an absolute URL.
+- Handle library failures with `error instanceof HpkeError` and `error.code`. Caller getter exceptions may propagate as-is. See [Errors and recovery](docs/errors.md) for all codes and native/Elixir equivalents, including [upgrade notes](docs/errors.md#upgrade-notes) for key generation and backend failures.
+- `OpenError` leaves the recipient sequence unchanged. `SealError` closes the affected sender. `BackendError` closes the entire instance and all its contexts.
+- With preloaded `wasm`, a relative `loaderUrl` resolves from the SDK module. To load `hpke.wasm` from the loader's directory automatically, pass an absolute `loaderUrl`.
 - `psk` must be at least 32 bytes, and `psk_id` must be non-empty. HKDF `exporter_context` is limited to 32,746 bytes.
 - For SHAKE, `info`, `psk`, `psk_id`, and exported secret lengths are each limited to 65,535 bytes. `exporter_context` is bounded only by WASM memory and bridge length limits.
 - Resource usage can be bounded via `maxPlaintextBytes` and `maxWasmMemoryBytes`. See [Conformance Scope](docs/conformance.md) for details.

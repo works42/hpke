@@ -38,7 +38,7 @@ test('every KEM fails closed when the host CSPRNG is absent or throws', async (t
       for (const kem of Object.values(Kem)) {
         const suite = hpke.suite({ kem, kdf: Kdf.HkdfSha256, aead: Aead.Aes128Gcm })
         const publicKey = suite.DeserializePublicKey(recipients.get(kem))
-        assert.throws(() => suite.GenerateKeyPair(), { code: 'InvalidKey' })
+        assert.throws(() => suite.GenerateKeyPair(), { code: 'GenerateKeyPairError' })
         assert.throws(() => suite.SetupBaseS(publicKey, new Uint8Array()), { code: 'EncapError' })
       }
     } finally {

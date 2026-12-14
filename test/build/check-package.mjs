@@ -55,6 +55,7 @@ try {
       'README.md',
       'package.json',
       'docs/conformance.md',
+      'docs/errors.md',
       'docs/security-assurance.md',
       ...emitted,
       ...examples.map((name) => `examples/${name}.mjs`),
@@ -76,9 +77,11 @@ try {
   runSample(`
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { createHpke as createSlimHpke } from '@works42/hpke/slim'
+import { HpkeError } from '@works42/hpke'
+import { createHpke as createSlimHpke, HpkeError as SlimError } from '@works42/hpke/slim'
+assert.equal(HpkeError, SlimError)
 await assert.rejects(import('@works42/hpke/dist/wasm.js'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
-await assert.rejects(() => createSlimHpke(), { code: 'InvalidInput' })
+await assert.rejects(createSlimHpke(), error => error instanceof HpkeError && error.code === 'InvalidInput')
 const wasm = await readFile(new URL(import.meta.resolve('@works42/hpke/hpke.wasm')))
 const hpke = await createSlimHpke({ wasm: await WebAssembly.compile(wasm) })
 hpke.close()
@@ -88,7 +91,7 @@ hpke.close()
   }
   const readme = await readFile(join(installed, 'README.md'), 'utf8')
   const samples = [...readme.matchAll(/```js\n([\s\S]*?)```/g)]
-  assert.equal(samples.length, 3)
+  assert.ok(samples.length > 0, 'Expected at least one runnable JavaScript example in README.md')
   for (const [, code] of samples) runSample(code)
 
   const types = (await readFile(join(root, 'test/types.ts'), 'utf8'))

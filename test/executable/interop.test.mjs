@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { checkBuild } from '../build/check-build.mjs'
 import { createHpke } from '../../dist/index.js'
+import { fails } from '../support/helpers.mjs'
 
 const target = `linux-${process.arch === 'x64' ? 'amd64' : process.arch}`
 const executable = process.env.HPKE_BIN ?? `build/${target}/hpke`
@@ -79,9 +80,16 @@ test('both key sources work in both directions with the npm default suite', asyn
   }
 })
 
-test('all authentication failures have the same empty error response', () => {
+test('authentication failures have one IPC status and one WASM code', async (t) => {
+  const hpke = await createHpke()
+  t.after(hpke.close)
+  const suite = hpke.suite()
   const [sk, pk] = request(1, [])
   const [wrong] = request(1, [])
+  t.after(() => {
+    sk.fill(0)
+    wrong.fill(0)
+  })
   const info = Buffer.of(1),
     aad = Buffer.of(2)
   const [enc, ct] = request(4, [pk, info, aad, Buffer.of(42)])
@@ -90,14 +98,24 @@ test('all authentication failures have the same empty error response', () => {
     copy[index] ^= 1
     return copy
   }
-  request(5, [enc, wrong, info, aad, ct], 3)
-  request(5, [change(enc), sk, info, aad, ct], 3)
-  request(5, [enc, sk, change(info), aad, ct], 3)
-  request(5, [enc, sk, info, change(aad), ct], 3)
-  request(5, [enc, sk, info, aad, change(ct)], 3)
-  request(5, [enc, sk, info, aad, change(ct, 16)], 3)
-  request(5, [enc, sk, info, aad, ct.subarray(0, 15)], 1)
-  request(5, [enc.subarray(1), sk, info, aad, ct], 1)
+  for (const args of [
+    [enc, wrong, info, aad, ct],
+    [change(enc), sk, info, aad, ct],
+    [enc, sk, change(info), aad, ct],
+    [enc, sk, info, change(aad), ct],
+    [enc, sk, info, aad, change(ct)],
+    [enc, sk, info, aad, change(ct, 16)],
+  ]) {
+    request(5, args, 3)
+    fails(() => suite.OpenBase(...args), 'OpenError')
+  }
+  for (const args of [
+    [enc, sk, info, aad, ct.subarray(0, 15)],
+    [enc.subarray(1), sk, info, aad, ct],
+  ]) {
+    request(5, args, 1)
+    fails(() => suite.OpenBase(...args), 'InvalidInput')
+  }
 })
 
 test('malformed fields, invalid public keys and metadata limits', () => {
