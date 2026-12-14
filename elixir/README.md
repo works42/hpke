@@ -6,7 +6,7 @@ The Hex package bundles the native executable.
 
 ## Install
 
-For a published release, add `{:hpke, "~> 0.2.0"}` to your dependencies in
+For a published release, add `{:hpke, "~> 0.3.0"}` to your dependencies in
 `mix.exs` and run `mix deps.get`. For a checkout, [build the executable first](https://github.com/works42/hpke/tree/main/native#elixir-and-hex).
 
 ## Usage
@@ -28,6 +28,29 @@ Keep both `enc` and `ct`. Supply the same `info` and `aad` when opening, using
 
 Handle `{:error, reason}` before using a result. Base mode does not authenticate
 the sender. Keep secrets out of logs. The BEAM cannot guarantee immediate erasure.
+
+## Errors
+
+Public functions return `{:ok, value}` or `{:error, reason}`. Match on the reason
+atom. The worker never replays a failed exchange.
+
+| Reason | Handling |
+| --- | --- |
+| `:invalid_input` | Check binary types, fixed lengths and the 16-byte minimum ciphertext length. |
+| `:invalid_public_key` | Check the public key encoding. |
+| `:authentication_failed` | Reject the message. No plaintext is returned. |
+| `:message_too_large` | Reduce the message, info or AAD to fit the limits above. |
+| `:busy` | The worker rejected the request before sending it. Reduce concurrency or retry later. |
+| `:timeout` | The deadline expired. The operation may already have run. |
+| `:unavailable` | The worker or executable was unavailable. Check the application and supervisor. |
+| `:protocol_error` | Check the executable version and IPC response format. |
+| `:out_of_memory` | Reduce memory pressure before retrying. |
+| `:internal_error` | Investigate the native runtime before retrying. |
+
+Startup can fail with `{:invalid_config, :timeout}`, `:unsupported_platform`,
+`:invalid_executable` or `:hpke_start_failed`. A failed startup handshake can also
+report `:timeout` or `:unavailable`. OTP may wrap these reasons in a supervisor
+or application error. See the [cross-language error table](https://github.com/works42/hpke/blob/HEAD/docs/errors.md#native-and-elixir).
 
 ## Runtime
 

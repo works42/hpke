@@ -37,6 +37,19 @@ test('an unusable loader URL reports InvalidInput before trying to load WASM', a
   }
 })
 
+test('preloaded WASM works with a relative loader without resolving a sibling file', async () => {
+  const bytes = await readFile(new URL('../dist/wasm/hpke.wasm', import.meta.url))
+  const module = await WebAssembly.compile(bytes)
+  const loaderUrl = './wasm/hpke.mjs'
+  for (const create of [createHpke, createSlimHpke]) {
+    for (const wasm of [bytes, module]) {
+      const instance = await create({ loaderUrl, wasm })
+      instance.close()
+    }
+    await assert.rejects(create({ loaderUrl, wasm: Uint8Array.of(1) }), { code: 'LoadError' })
+  }
+})
+
 test('custom loaders must provide a matching ABI', async () => {
   for (const version of ['missing', 'wrong']) {
     const loaderUrl = new URL('./support/incompatible-loader.mjs?' + version, import.meta.url).href
@@ -80,4 +93,17 @@ test('slim loads compiled modules and byte buffers', async () => {
       instance.close()
     }
   }
+})
+
+test('incompatible precompiled modules and malformed binaries reject quietly with a cause', async (t) => {
+  const log = t.mock.method(console, 'error', () => {})
+  const emptyModule = await WebAssembly.compile(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0))
+  for (const wasm of [emptyModule, Uint8Array.of(1)]) {
+    await assert.rejects(
+      createSlimHpke({ wasm }),
+      (error) =>
+        error instanceof HpkeError && error.code === 'LoadError' && error.cause instanceof Error,
+    )
+  }
+  assert.equal(log.mock.callCount(), 0)
 })

@@ -1,6 +1,6 @@
 {
   "name": "@works42/hpke",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "HPKE with RFC 9180, ML-KEM and SHAKE draft extensions for browsers, Web Workers and Node.js, using public OpenSSL WebAssembly APIs",
   "repository": {
     "type": "git",

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { suitesFor, modesFor, modeArgs } from '../support/configurations.mjs'
-import { createHpke, Kem, Aead } from '@works42/hpke'
+import { createHpke, HpkeError, Kem, Aead } from '@works42/hpke'
 import { createHpke as createSlimHpke } from '@works42/hpke/slim'
 import wasmUrl from '@works42/hpke/hpke.wasm?url'
 
@@ -11,6 +11,12 @@ function checkRoundTrip(hpke) {
   const [sk, pk] = suite.GenerateKeyPair()
   try {
     const [enc, ct] = suite.SealBase(pk, empty, empty, Uint8Array.of(42))
+    try {
+      suite.OpenBase(enc, sk, empty, Uint8Array.of(1), ct)
+      throw new Error('Expected a decryption failure')
+    } catch (error) {
+      if (!(error instanceof HpkeError) || error.code !== 'OpenError') throw error
+    }
     const pt = suite.OpenBase(enc, sk, empty, empty, ct)
     if (pt.length !== 1 || pt[0] !== 42) throw new Error('Default suite mismatch')
   } finally {

@@ -99,6 +99,22 @@ test('export lengths must be nonnegative integers', async (t) => {
   }
 })
 
+test('Auth setup requires the sender private key for sending and public key for receiving', async (t) => {
+  const hpke = await createHpke()
+  t.after(hpke.close)
+  const suite = hpke.suite({ kem: Kem.P256, kdf: Kdf.HkdfSha256, aead: Aead.Aes128Gcm })
+  const [skR, pkR] = suite.GenerateKeyPair()
+  t.after(() => skR.fill(0))
+  const [skS, pkS] = suite.GenerateKeyPair()
+  t.after(() => skS.fill(0))
+  fails(() => suite.SetupAuthS(pkR, empty, pkS), 'InvalidInput')
+  const [enc, sender] = suite.SetupAuthS(pkR, empty, skS)
+  fails(() => suite.SetupAuthR(enc, skR, empty, skS), 'InvalidInput')
+  fails(() => suite.SetupAuthR(enc, pkR, empty, pkS), 'InvalidInput')
+  const recipient = suite.SetupAuthR(enc, skR, empty, pkS)
+  equal(recipient.Open(empty, sender.Seal(empty, empty)), empty)
+})
+
 test('PSK setup requires a 32-byte minimum key and nonempty identifier', async (t) => {
   const { suite, sk, pk } = await recipient(t)
   const [enc] = suite.SealBase(pk, empty, empty, empty)

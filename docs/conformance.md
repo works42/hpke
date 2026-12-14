@@ -18,7 +18,7 @@ A total of **440** valid configurations are supported (312 HKDF + 128 SHAKE). Al
 | RFC §5.2: AEAD, nonce, sequence numbers | `c/contexts.c`, `c/aead.c` | Message vectors; Web Crypto AES-GCM cross-checks; sequence preservation on failure and limit rejection |
 | RFC §5.3, §6.2: Secret export | `c/schedule.c`, `c/kdf.c` | Zero/regular/maximum lengths; HKDF 32,746-byte limit; SHAKE large labels and 65,535-byte outputs |
 | RFC §6, §7.3: Single-shot API and Export-only | `src/suite.ts`, `src/context.ts` | Full-configuration single-shot regression; `ExportOnly` seal/open rejection |
-| RFC §8: API and error handling | `src/types.ts`, `src/validation.ts` | Method signatures, parameter/tuple ordering, typed-array view validation, closed-state checks |
+| RFC §8: API and error handling | `src/types.ts`, `src/errors.ts`, `src/validation.ts`, `src/wasm.ts` | Method signatures, parameter/tuple ordering, typed-array view validation, [error codes and recovery](errors.md), closed-state checks and backend failure injection |
 | PQ draft §3 / §7.2: ML-KEM and single-stage SHAKE | `c/keys.c`, `c/kdf.c`, `c/contexts.c`, `c/schedule.c` | `test/fixtures/hpke-pq-05.json` (A.1-A.3, A.7, A.8); 120 PQ combinations self-test; 64-byte seed encoding, short/empty IKM derivation, and implicit rejection on mutated `enc`; Auth/AuthPSK rejection |
 | Entropy, memory, and lifecycle | `c/entropy.c`, `src/wasm.ts`, `c/*.c` | Entropy failure and malloc failure injection; staging zeroization and post-close memory residue scanning |
 | Adversarial inputs and memory boundaries | C bridge + OpenSSL | Wycheproof (2,834 DH + 449 AEAD); ASan/UBSan; libFuzzer (4 entry points including native IPC) |
