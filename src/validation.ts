@@ -61,15 +61,16 @@ function object(value: unknown, fields: readonly string[]): Record<string, unkno
   }
 
   for (const field of Object.keys(value)) {
-    if (!fields.includes(field)) invalid(`Unknown HPKE field: ${field}`)
+    if (!fields.includes(field))
+      invalid(`Unknown HPKE option. Supported fields are ${fields.join(', ')}`)
   }
 
   return value as Record<string, unknown>
 }
 
-export function integer(value: unknown, max: number): number {
+export function integer(value: unknown, max: number, name: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > max) {
-    invalid('Invalid HPKE length')
+    invalid(`${name} must be an integer from 0 to ${max} bytes`)
   }
 
   return value
@@ -83,17 +84,17 @@ const length = Object.getOwnPropertyDescriptor(prototype, 'length')!.get!
 const values = Uint8Array.prototype.values
 
 /** A fixed view preserves the caller's exact range without a JS copy. */
-export function bytes(value: unknown): Uint8Array {
+export function bytes(value: unknown, name: string): Uint8Array {
   // Intrinsic getters accept cross-realm views without trusting overridden properties.
-  if (tag.call(value) !== 'Uint8Array') invalid('Expected an accessible Uint8Array')
+  if (tag.call(value) !== 'Uint8Array') invalid(`${name} must be a Uint8Array`)
   try {
     if (length.call(value) === 0) values.call(value)
     const view = new Uint8Array(buffer.call(value), offset.call(value), length.call(value))
-    if (view.length > maxNativeLength) invalid('HPKE input exceeds the native length limit')
+    if (view.length > maxNativeLength) invalid(`${name} exceeds the native length limit`)
     return view
   } catch (error) {
     if (error instanceof HpkeError) throw error
-    invalid('HPKE input is no longer accessible')
+    invalid(`${name} is no longer accessible`)
   }
 }
 
@@ -103,14 +104,14 @@ export function suiteConfig(value: unknown): CipherSuite {
   const kem = input.kem
   const kdf = input.kdf
   const aead = input.aead
-  if (
-    typeof kem !== 'number' ||
-    !Object.hasOwn(kemProfiles, kem) ||
-    typeof kdf !== 'number' ||
-    !Object.hasOwn(kdfProfiles, kdf) ||
-    !Object.values<number>(Aead).includes(aead as number)
-  ) {
-    invalid('Provide a complete supported KEM/KDF/AEAD suite')
+  if (typeof kem !== 'number' || !Object.hasOwn(kemProfiles, kem)) {
+    invalid('kem must be a supported KEM identifier')
+  }
+  if (typeof kdf !== 'number' || !Object.hasOwn(kdfProfiles, kdf)) {
+    invalid('kdf must be a supported KDF identifier')
+  }
+  if (!Object.values<number>(Aead).includes(aead as number)) {
+    invalid('aead must be a supported AEAD identifier')
   }
 
   return Object.freeze({ kem, kdf, aead }) as CipherSuite
@@ -120,7 +121,7 @@ const moduleTag = Object.prototype.toString
 
 function wasmSource(value: unknown): WasmInput {
   if (
-    value instanceof WebAssembly.Module ||
+    (typeof WebAssembly !== 'undefined' && value instanceof WebAssembly.Module) ||
     moduleTag.call(value) === '[object WebAssembly.Module]'
   ) {
     return value as WebAssembly.Module
@@ -155,28 +156,33 @@ export function loadConfig(value: unknown): LoadOptions {
   for (const key of ['loaderUrl', 'wasmUrl'] as const) {
     const url = input[key]
     if (url === undefined) continue
-    if (typeof url !== 'string' || !url.length) invalid('Invalid HPKE artifact URL')
+    if (typeof url !== 'string' || !url.length) invalid(`${key} must be a nonempty URL string`)
     result[key] = url
   }
 
   const wasm = input.wasm
   if (wasm !== undefined) {
-    if (result.wasmUrl !== undefined) invalid('Provide either wasm or wasmUrl, not both')
+    if (result.wasmUrl !== undefined) invalid('wasm and wasmUrl are mutually exclusive')
     result.wasm = wasmSource(wasm)
   }
 
   const maxPlaintext = input.maxPlaintextBytes
   const maxWasm = input.maxWasmMemoryBytes
   if (maxPlaintext !== undefined) {
-    result.maxPlaintextBytes = integer(maxPlaintext, Number.MAX_SAFE_INTEGER)
+    result.maxPlaintextBytes = integer(maxPlaintext, Number.MAX_SAFE_INTEGER, 'maxPlaintextBytes')
   }
 
   if (maxWasm !== undefined) {
-    const size = integer(maxWasm, 2 ** 31)
-    if (size < initialMemory || size % memoryPage) {
-      invalid('WASM memory must be 2 MiB to 2 GiB in 64 KiB pages')
+    if (
+      typeof maxWasm !== 'number' ||
+      !Number.isInteger(maxWasm) ||
+      maxWasm < initialMemory ||
+      maxWasm > 2 ** 31 ||
+      maxWasm % memoryPage
+    ) {
+      invalid('maxWasmMemoryBytes must be 2 MiB to 2 GiB in 64 KiB pages')
     }
-    result.maxWasmMemoryBytes = size
+    result.maxWasmMemoryBytes = maxWasm
   }
 
   return result

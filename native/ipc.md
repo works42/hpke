@@ -41,6 +41,8 @@ Version 1 fixes the npm default suite to ML-KEM-768 (0x0041), HKDF-SHA384 (0x000
 
 ## Status and recovery
 
+See the [cross-language error table](https://github.com/works42/hpke/blob/HEAD/docs/errors.md#native-and-elixir) for C, Elixir and JavaScript equivalents.
+
 Status 0 means success. Every nonzero status has **no fields**. A failed seal releases neither output. Open releases plaintext only after authentication succeeds.
 
 | Status | Meaning |

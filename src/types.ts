@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+export { HpkeError, type HpkeErrorCode } from './errors.js'
+
 /** Supported HPKE KEM identifiers (RFC 9180 §7.1 and draft-ietf-hpke-pq-05). */
 export const Kem = Object.freeze({
   P256: 0x10,
@@ -81,11 +83,13 @@ export type Context = {
 
 /** RFC 9180 §5.2: sender contexts only encrypt. */
 export type ContextS = Context & {
+  /** A SealError closes this sender context. */
   Seal(aad: Uint8Array, pt: Uint8Array): Bytes
 }
 
 /** RFC 9180 §5.2: recipient contexts only decrypt. */
 export type ContextR = Context & {
+  /** An OpenError leaves this recipient at the same sequence number. */
   Open(aad: Uint8Array, ct: Uint8Array): Bytes
 }
 
@@ -267,38 +271,10 @@ export interface HpkeCipherSuite {
   ): Bytes
 }
 
-/** Loaded HPKE WASM runtime instance. */
+/** A BackendError closes this instance and all its contexts. */
 export type Hpke = {
   readonly closed: boolean
   suite(algorithms?: CipherSuite): HpkeCipherSuite
   /** Releases this instance and all of its contexts. Repeated calls are harmless. */
   close(): void
 } & DisposableResource
-
-/** Machine-readable error codes thrown on `HpkeError.code`. */
-export type HpkeErrorCode =
-  | 'InvalidInput'
-  | 'InvalidKey'
-  | 'DeriveKeyPairError'
-  | 'EncapError'
-  | 'DecapError'
-  | 'SealError'
-  | 'OpenError'
-  | 'ExportError'
-  | 'MessageLimitReachedError'
-  | 'Closed'
-  | 'UnsupportedOperation'
-  | 'OutOfMemory'
-  | 'LoadError'
-  | 'BackendError'
-
-export class HpkeError extends Error {
-  constructor(
-    readonly code: HpkeErrorCode,
-    message: string,
-    options?: ErrorOptions,
-  ) {
-    super(message, options)
-    this.name = 'HpkeError'
-  }
-}

@@ -4,6 +4,8 @@ import {
   Kem,
   Kdf,
   Aead,
+  HpkeError,
+  type HpkeErrorCode,
   type KeyPair,
   type Bytes,
   type ContextS,
@@ -12,6 +14,15 @@ import {
 import { createHpke as createSlimHpke } from '../src/slim.js'
 
 async function consume(input: Uint8Array, shared: Uint8Array<SharedArrayBuffer>) {
+  const code: HpkeErrorCode = 'GenerateKeyPairError'
+  const error: Error = new HpkeError(code)
+  if (error instanceof HpkeError) {
+    const known: HpkeErrorCode = error.code
+    // @ts-expect-error the code is read-only
+    error.code = known
+  }
+  // @ts-expect-error arbitrary error strings are not public codes
+  new HpkeError('UnknownError', 'unknown')
   const preloaded: WebAssembly.Module | BufferSource = input
   using slim = await createSlimHpke({ wasm: preloaded, maxWasmMemoryBytes: 128 * 1024 * 1024 })
   slim.close()

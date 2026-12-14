@@ -21,7 +21,25 @@ defmodule HPKE.WorkerTest do
   test "returns an error while stopped and rejects invalid configuration" do
     assert {:error, :unavailable} = HPKE.generate_key_pair()
     Application.put_env(:hpke, :timeout, 0)
+    assert {:error, {:invalid_config, :timeout}} = HPKE.Application.start(:normal, [])
     assert {:error, _} = Application.start(:hpke)
+  end
+
+  test "rejects a request before enqueueing it when the worker is busy" do
+    :ok = Application.start(:hpke)
+    worker = Process.whereis(HPKE.Worker)
+    :ok = :sys.suspend(worker)
+
+    try do
+      for _ <- 1..100, do: send(worker, :queued)
+      assert {:error, :busy} = HPKE.generate_key_pair()
+      assert {:message_queue_len, 100} = Process.info(worker, :message_queue_len)
+    after
+      :ok = :sys.resume(worker)
+    end
+
+    :sys.get_state(worker)
+    assert {:ok, _} = HPKE.generate_key_pair()
   end
 
   @tag :tmp_dir

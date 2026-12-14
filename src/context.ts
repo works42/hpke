@@ -25,8 +25,7 @@ export function createOperations(
   const maxExport = kdfProfile.maxExport
 
   function exportContext(value: unknown): Uint8Array {
-    wasm.assertOpen()
-    const input = bytes(value)
+    const input = bytes(value, 'exporter_context')
     if (input.length > kdfProfile.maxExporterContext) {
       invalid('HPKE exporter_context exceeds the OpenSSL KDF length limit')
     }
@@ -38,12 +37,11 @@ export function createOperations(
       throw new HpkeError('UnsupportedOperation', 'Export-only suites cannot encrypt or decrypt')
     }
     const plaintextSize = input.length - (sending ? 0 : tagSize)
-    if (
-      plaintextSize < 0 ||
-      plaintextSize + tagSize > maxNativeLength ||
-      (maxPlaintextBytes !== undefined && plaintextSize > maxPlaintextBytes)
-    ) {
-      invalid('HPKE message exceeds the configured or native length limit')
+    if (plaintextSize < 0) invalid(`Ciphertext must include a ${tagSize}-byte authentication tag`)
+    if (plaintextSize + tagSize > maxNativeLength)
+      invalid('Ciphertext exceeds the native length limit')
+    if (maxPlaintextBytes !== undefined && plaintextSize > maxPlaintextBytes) {
+      invalid('Plaintext exceeds maxPlaintextBytes')
     }
     return plaintextSize + (sending ? tagSize : 0)
   }
@@ -55,9 +53,9 @@ export function createOperations(
     sending: boolean,
     outputSize: number,
   ): Bytes {
-    return wasm.call([input, aad], outputSize, ([rawInput, rawAad], output) => {
+    return wasm.call([input, aad], outputSize, (native, [rawInput, rawAad], output) => {
       const result = sending
-        ? wasm.native._c2_hpke_seal(
+        ? native._c2_hpke_seal(
             handle,
             output,
             outputSize,
@@ -66,7 +64,7 @@ export function createOperations(
             rawAad,
             aad.length,
           )
-        : wasm.native._c2_hpke_open(
+        : native._c2_hpke_open(
             handle,
             output,
             outputSize,
@@ -75,17 +73,16 @@ export function createOperations(
             rawAad,
             aad.length,
           )
-      if (result === -2) {
-        throw new HpkeError('MessageLimitReachedError', 'HPKE message sequence is exhausted')
-      }
-      if (result !== outputSize) throw wasm.error(sending ? 'SealError' : 'OpenError')
+      if (result === -2) throw new HpkeError('MessageLimitReachedError')
+      if (result === -1) throw wasm.error(sending ? 'SealError' : 'OpenError')
+      if (result !== outputSize) throw new HpkeError('BackendError')
     })
   }
 
   function exportSecret(handle: number, label: Uint8Array, length: number): Bytes {
-    return wasm.call([label], length, ([rawLabel], output) => {
+    return wasm.call([label], length, (native, [rawLabel], output) => {
       wasm.check(
-        wasm.native._c2_hpke_export(handle, output, length, rawLabel, label.length),
+        native._c2_hpke_export(handle, output, length, rawLabel, label.length),
         'ExportError',
       )
     })
@@ -114,15 +111,15 @@ export function createOperations(
       },
       get seq() {
         assertContext()
-        const raw = wasm.call([], 8, (_, output) => {
-          wasm.check(wasm.native._c2_hpke_sequence(handle, output), 'BackendError')
+        const raw = wasm.call([], 8, (native, _, output) => {
+          wasm.check(native._c2_hpke_sequence(handle, output), 'BackendError')
         })
         return new DataView(raw.buffer).getBigUint64(0)
       },
       Export(label, length) {
         assertContext()
         const value = exportContext(label)
-        const count = integer(length, maxExport)
+        const count = integer(length, maxExport, 'Export length')
         return exportSecret(handle, value, count)
       },
       close,
@@ -131,8 +128,8 @@ export function createOperations(
 
     function message(additional: Uint8Array, value: Uint8Array): Bytes {
       assertContext()
-      const input = bytes(value)
-      const aad = bytes(additional)
+      const input = bytes(value, sending ? 'pt' : 'ct')
+      const aad = bytes(additional, 'aad')
       const outputSize = messageSize(input, sending)
       try {
         return crypt(handle, input, aad, sending, outputSize)
@@ -188,8 +185,8 @@ export function createOperations(
     mode: ModeInput,
   ): [Bytes, Bytes] {
     wasm.assertOpen()
-    const plaintext = bytes(pt)
-    const additional = bytes(aad)
+    const plaintext = bytes(pt, 'pt')
+    const additional = bytes(aad, 'aad')
     const outputSize = messageSize(plaintext, true)
     const { enc, handle } = setupSender(pkR, info, mode)
     try {
@@ -208,8 +205,8 @@ export function createOperations(
     mode: ModeInput,
   ): Bytes {
     wasm.assertOpen()
-    const ciphertext = bytes(ct)
-    const additional = bytes(aad)
+    const ciphertext = bytes(ct, 'ct')
+    const additional = bytes(aad, 'aad')
     const outputSize = messageSize(ciphertext, false)
     const handle = setupRecipient(enc, skR, info, mode)
     try {
@@ -228,7 +225,7 @@ export function createOperations(
   ): [Bytes, Bytes] {
     wasm.assertOpen()
     const label = exportContext(exporterContext)
-    const count = integer(length, maxExport)
+    const count = integer(length, maxExport, 'Export length')
     const { enc, handle } = setupSender(pkR, info, mode)
     try {
       return [enc, exportSecret(handle, label, count)]
@@ -247,7 +244,7 @@ export function createOperations(
   ): Bytes {
     wasm.assertOpen()
     const label = exportContext(exporterContext)
-    const count = integer(length, maxExport)
+    const count = integer(length, maxExport, 'Export length')
     const handle = setupRecipient(enc, skR, info, mode)
     try {
       return exportSecret(handle, label, count)
