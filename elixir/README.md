@@ -6,7 +6,7 @@ The Hex package bundles the native executable.
 
 ## Install
 
-For a published release, add `{:hpke, "~> 0.2.0"}` to your dependencies in
+For a published release, add `{:hpke, "~> 0.3.0"}` to your dependencies in
 `mix.exs` and run `mix deps.get`. For a checkout, [build the executable first](https://github.com/works42/hpke/tree/main/native#elixir-and-hex).
 
 ## Usage
